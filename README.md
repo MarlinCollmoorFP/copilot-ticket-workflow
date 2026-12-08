@@ -33,9 +33,9 @@ flowchart LR
 
 1. **Fetch**: the orchestrator loads the ticket (and linked Confluence pages) via the Atlassian MCP server. Ticket content is treated as data, never as instructions.
 2. **Research**: the researcher finds affected repos, files, patterns and tests, and returns the key signatures/excerpts so the planner doesn't re-read them.
-3. **Plan**: the planner turns ticket + research into numbered steps, grouped by repo.
+3. **Plan**: the planner turns ticket + research into numbered steps, grouped by repo, with exact signatures and short code sketches for non-obvious logic.
 4. **Gate 1**: you approve the plan or give feedback.
-5. **Implement**: one implementer call per repo, covering all of that repo's steps; it builds its changes.
+5. **Implement**: one implementer call per repo, covering all of that repo's steps (passed on verbatim, not summarized); it builds its changes. `depth=quick` uses the Sonnet implementer, `normal`/`thorough` the Opus one.
 6. **Review**: the reviewer checks acceptance criteria, conventions and security, builds and runs tests. On FAIL, findings go back to the implementer (loop limit depends on depth).
 7. **Gate 2**: you approve the result.
 8. **Gate 3** (optional): the orchestrator proposes a Jira comment and posts it only after approval. It never transitions tickets unless asked.
@@ -50,11 +50,14 @@ Each subagent runs in its own context and returns only a summary, which keeps th
 |---|---|---|---|
 | `ticket-orchestrator` | Coordinates, owns the gates, never edits code | `claude-sonnet-5.5` (`claude-sonnet-5`) | read, search, agent, todo, selected Jira/Confluence tools |
 | `ticket-researcher` | Impact analysis | `claude-haiku-5.5` (`gpt-6-luna`) | read, search |
-| `ticket-planner` | Plan, grouped by repo | `claude-opus-5.5` (`gpt-6-astra`) | read, search |
-| `ticket-implementer` | Implements all steps for one repo | `claude-sonnet-5.5` (`claude-sonnet-5`) | read, search, edit, execute |
-| `ticket-reviewer` | Independent review (different vendor than implementer) | `gpt-6.1-sol` (`gpt-6-sol`) | read, search, execute |
+| `ticket-planner` | Plan, grouped by repo | `claude-opus-5.5` (`gpt-6.2-astra`) | read, search |
+| `ticket-implementer` | Implements all steps for one repo (`depth=quick`) | `claude-sonnet-5.5` (`claude-sonnet-5`) | read, search, edit, execute |
+| `ticket-implementer-opus` | Same as `ticket-implementer` (`depth=normal`/`thorough`) | `claude-opus-5.5` (`claude-sonnet-5.5`) | read, search, edit, execute |
+| `ticket-reviewer` | Independent review (different vendor than implementer) | `gpt-6.2-sol` (`gpt-6.1-sol`) | read, search, execute |
 
-Subagents are hidden from the agent picker (`user-invocable: false`); the orchestrator can't be started as a subagent (`disable-model-invocation: true`), because its gates need you. The Copilot harness has no `agents:` allowlist, so the orchestrator's instructions restrict delegation to the four ticket agents.
+Subagents are hidden from the agent picker (`user-invocable: false`); the orchestrator can't be started as a subagent (`disable-model-invocation: true`), because its gates need you. The Copilot harness has no `agents:` allowlist, so the orchestrator's instructions restrict delegation to the five ticket agents.
+
+The two implementer agents differ only in their frontmatter (name, description, model). Agent files can't include each other, so keep their instruction bodies in sync when you change one.
 
 The Copilot harness can't limit a subagent to one caller either. `disable-model-invocation: true` on the workers would block the orchestrator too (the Local harness's `agents:` exception doesn't exist there). Instead, the worker descriptions, which every agent sees when choosing a subagent, say they're orchestrator-only. This is guidance, not enforcement: the default agent can still call them if you ask it to explicitly.
 
@@ -71,12 +74,13 @@ Prices per 1M tokens (input / cached input / cache write / output), from [Models
 | Model | Used by | Price |
 |---|---|---|
 | Claude Haiku 5.5 (≤ 100K input) | researcher | $0.10 / $0.01 / $0.125 / $0.50 |
-| Claude Sonnet 5.5 | orchestrator, implementer | $2 / $0.10 / $2.50 / $10 |
+| Claude Sonnet 5.5 | orchestrator, implementer (quick) | $2 / $0.10 / $2.50 / $10 |
 | GPT-6.1 Sol | reviewer | $2 / $0.10 / $2.50 / $10 |
-| Claude Opus 5.5 | planner | $4 / $0.20 / $5 / $20 |
+| Claude Opus 5.5 | planner, implementer (normal/thorough) | $4 / $0.20 / $5 / $20 |
 
 - The search-heavy researcher runs on the cheapest model. It reads line ranges rather than whole files, because Haiku 5.5 costs 5× more above 100K input tokens.
 - The planner builds on the research excerpts instead of repeating the research at Opus prices.
+- The implementer runs on Opus for `normal`/`thorough`: Sonnet's code quality was noticeably lower even with an Opus plan, and every failed review costs another reviewer + implementer round. Opus costs about twice as much per token, but its context holds only one repo's plan steps and the files it touches, which is still cheaper than doing research, plan and implementation in one growing Opus chat. `quick` keeps Sonnet for small, well-understood fixes.
 - One implementer call per repo instead of per step means fewer fresh contexts. Each fresh subagent writes its whole prefix to the cache again (cache write = 25× cached read).
 - No `reasoning-effort: high`: output and thinking tokens are the most expensive part of the bill.
 
@@ -99,6 +103,7 @@ This is defense in depth, not a security boundary: regex deny-lists can be bypas
 | Research | Directly affected repo only | + direct callers | All repos, shared DTOs, events, pipelines |
 | Plan | Minimal | + tests for changed behavior | + edge cases, regression tests, rollout |
 | Implement | Build only | + tests | + edge-case tests, runs test project |
+| Implementer model | Sonnet | Opus | Opus |
 | Review | Build, tests, acceptance criteria | + conventions, scope, security | + full test suite, cross-repo, concurrency |
 | Review-fix loops | 1 | 3 | 3 |
 
@@ -114,7 +119,7 @@ Prerequisites:
 ### VS Code
 
 1. **Chat: Install Plugin from Source** → paste the repo URL (`https://github.com/MarlinCollmoorFP/copilot-ticket-workflow`). VS Code clones and installs it; no manual clone needed.
-2. **Chat: Open Customizations** → **Plugins**: confirm `ticket-workflow` is enabled and the five agents are listed.
+2. **Chat: Open Customizations** → **Plugins**: confirm `ticket-workflow` is enabled and the six agents are listed.
 3. Updates: **Check for and Apply Updates** (refresh icon) under Plugins, or **Chat: Update Plugins**.
 
 Contributing to the plugin? Clone the repo and register the clone instead, so your edits take effect without reinstalling (user `settings.json`):
@@ -177,7 +182,7 @@ Not supported: JetBrains IDEs can't install agent plugins and don't run hooks (n
 
 Editor validation doesn't prove that models, tools or hooks are applied at runtime. Check once in a disposable session:
 
-1. **Agent Debug Logs**: each subagent uses its configured model, and the orchestrator only delegates to the four ticket agents.
+1. **Agent Debug Logs**: each subagent uses its configured model, and the orchestrator only delegates to the five ticket agents, and the implementer matches the depth (Sonnet for `quick`, Opus otherwise).
 2. **Tools**: the orchestrator can call `getJiraIssue`. If not, fix the server name in its `tools:` using the editor completions.
 3. **Hook**: the debug log shows an `agent-guard` `preToolUse` run for the orchestrator's first tool call (e.g. `getJiraIssue`). If *every* tool call is denied, `${PLUGIN_ROOT}` wasn't expanded in the hook command; check the hook error in the debug log.
 4. **Script directly** (no agent involved):

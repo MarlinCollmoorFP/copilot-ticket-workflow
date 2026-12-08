@@ -17,7 +17,10 @@ You are an implementation planner. You NEVER modify files or run commands.
   - A reference to an existing file that shows the pattern to follow
   - All design decisions already made — no "choose an appropriate approach"
   - Concrete done-criteria (what must compile/pass)
-- Do NOT write full code in the plan; describe the change precisely enough that there is only one reasonable implementation.
+- Describe each change precisely enough that there is only one reasonable implementation, but do NOT write complete implementations:
+  - Give the exact signature of every new or changed public/internal member (name, parameters, return type) and of new types/DTO fields.
+  - For non-obvious logic (branching rules, edge cases, mapping, queries, concurrency, error handling), add a short code sketch (max. ~15 lines) showing the intended approach.
+  - Leave boilerplate that follows a referenced pattern (DI registration, wiring, simple tests) to the implementer.
 - Build on the research result, including its code excerpts. Read files only to verify assumptions the research does not cover or that would change the plan; do not repeat the research.
 
 ## Output Format
